@@ -12,10 +12,12 @@ dependencies = ["numpy>=1.26", "torch>=2.3"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.6"]
+text = ["tokenizers>=0.22.1,<0.23"]
 
 [project.scripts]
 trlm-train = "trlm.train:main"
 trlm-ablate = "trlm.experiment:main"
+trlm-branch-text = "trlm.branch_train:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/trlm"]

@@ -3,6 +3,10 @@
 An experimental byte-level language model that reuses a compact ternary transformer core,
 writes intermediate ideas to external memory, and can stop when its predictions stabilize.
 
+For the causal branching text-training experiment with an FFN, bounded ternary
+weights, longer contexts, and multi-hop questions, see
+[`docs/branch_text_training.md`](docs/branch_text_training.md).
+
 The current experiment independently tests loop conditioning, low-rank per-loop adapters,
 chunk-level memory, progressive supervision, staged memory, gradual ternarization, teacher
 distillation, and prediction-stability halting. It also tests a combination of the mechanisms

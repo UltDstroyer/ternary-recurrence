@@ -1,0 +1,30 @@
+{
+  "widths": [352],
+  "ffn_width": 1888,
+  "seeds": [19, 23, 29],
+  "models": ["branch", "serial", "dense"],
+  "heads": 8,
+  "branches": 8,
+  "passes": 6,
+  "context_lanes": true,
+  "memory_slots": 8,
+  "local_window": 64,
+  "lane_width": 32,
+  "steps": 10000,
+  "batch_size": 1,
+  "gradient_accumulation": 16,
+  "lr": 0.001,
+  "log_every": 50,
+  "checkpoint_every": 250,
+  "curriculum": [
+    {"until": 0.25, "context": 512, "hops": [1, 2]},
+    {"until": 0.6, "context": 1024, "hops": [1, 2, 4]},
+    {"until": 1.0, "context": 2048, "hops": [1, 2, 4, 8]}
+  ],
+  "eval_contexts": [512, 1024, 2048],
+  "eval_hops": [1, 2, 4, 8, 16],
+  "eval_batches": 256,
+  "diagnostic_context": 1024,
+  "diagnostic_hops": 8,
+  "eval_passes": [1, 3, 6, 12]
+}
