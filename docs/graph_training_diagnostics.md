@@ -1,0 +1,81 @@
+# Training diagnostics for branching text QA
+
+These experiments investigate the failed graph reasoning in the short mixed-text
+pilot. They train symbolic graph questions only; improvements do not establish a
+gain in general language modeling or large-model scaling.
+
+Every question contains shuffled directed facts and a query. Answers are scored
+over the full 2,048-token vocabulary. The tokenizer, 128 entity IDs, content-hash
+train/validation partitions, shared attention/FFN core, and parameter counts are
+the same as the causal branching pilot. Test data remains untouched.
+
+## Controls
+
+| Variant | Precision | Master bound | Effective bound | Learning rate |
+|---|---|---:|---:|---:|
+| branch_float | Floating point | 1 | 0.125 | 0.003 |
+| branch_ternary | Ternary from the first update | 1 | 0.125 | 0.003 |
+| serial_float | Floating point, one branch | 1 | 0.125 | 0.003 |
+| dense_float | Two full-precision Transformer blocks | Unclipped | Unclipped | 0.003 |
+| branch_float_projected | Floating point | 0.125 | 0.125 | 0.003 |
+| branch_ternary_projected | Ternary from the first update | 0.125 | 0.125 | 0.003 |
+| branch_float_low_lr | Floating point | 1 | 0.125 | 0.001 |
+| dense_float_low_lr | Two full-precision Transformer blocks | Unclipped | Unclipped | 0.001 |
+
+The floating-point and ternary branch controls have identical random parameter
+initialization, topology, parameter counts, case seeds, and clipping bounds within
+each bound setting. The only forward difference is projection strength 0 versus
+1. Floating controls do not round weights; they retain the branch architecture's
+effective weight clipping. All variants retain gradient clipping and AdamW decay.
+
+The projected variants test whether letting master parameters accumulate outside
+the effective clipping range hinders learning. A saturated effective float weight
+does not change when its master moves farther beyond the clipping boundary. The
+straight-through gradient still updates that master. This is a suspected
+optimization problem, not a demonstrated explanation of the original quality gap.
+
+## Learning gates
+
+First, each model attempts to memorize a fixed pool of 64 one-hop questions with
+six facts. It needs at least 98% pool accuracy on two successive checks. This is
+an optimization check; pool memorization does not demonstrate graph reasoning.
+
+Next it trains on fresh one-hop graphs with two facts, then six facts. Each stage
+needs at least 90% validation accuracy on two successive checks before advancing.
+Checks use 256 fixed development examples. A separate set of 256 validation
+examples is scored after every stage and is not used for advancement. Maximum
+step counts bound each experiment. Failed gates stop harder-task training.
+
+Two-fact questions admit 50% expected accuracy from randomly copying a fact value
+while ignoring the query. The six-fact equivalent is 16.7%. Reports include this
+baseline as well as uniform guessing among 128 entities (0.78%); merely exceeding
+the latter does not demonstrate query-sensitive retrieval.
+
+Models get identical ordered examples within equivalent stages. Early stopping
+can give them different total update counts. This measures quality under bounded
+training budgets, with update counts, supervised answers, and a core-application
+proxy recorded. It is not a FLOP-matched comparison.
+
+## Run
+
+Prepare the pilot data with `scripts/run_branch_text.sh pilot`, or use the existing
+`data/external/branch-bpe-2048` tokenizer and arrays. Then:
+
+```bash
+python -m trlm.graph_diagnostics --config configs/graph_training_diagnostics.json \
+  --data data/external/branch-bpe-2048 --output runs/graph-diagnostics --resume
+python -m trlm.graph_diagnostics --config configs/graph_projected_diagnostics.json \
+  --data data/external/branch-bpe-2048 --output runs/graph-diagnostics --resume
+python -m trlm.graph_diagnostics --config configs/graph_low_lr_diagnostics.json \
+  --data data/external/branch-bpe-2048 --output runs/graph-diagnostics --resume
+```
+
+Use `--only NAME` for one variant. Checkpoints contain optimizer state, gate state,
+precision strength, stage progress, counters, source hashes, and data provenance.
+Each directory contains `metadata.json`, `history.json`, `last.pt`, and a final
+`result.json`. The final grid varies context, hop count, and inference passes.
+
+After one-hop learning is established, the follow-up comparisons should vary
+context, hop count, quantization, and trained recurrent depth independently.
+Warm-started ternary training must finish its ramp and pass a fully ternary gate;
+an intermediate floating-point score cannot count as a ternary success.

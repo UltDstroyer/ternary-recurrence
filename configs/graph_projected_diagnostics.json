@@ -1,0 +1,96 @@
+{
+  "seed": 19,
+  "model": {
+    "width": 128,
+    "heads": 4,
+    "ffn_width": 384,
+    "branches": 4,
+    "passes": 3,
+    "master_cap": 0.125,
+    "effective_cap": 0.125
+  },
+  "batch_size": 16,
+  "warmup_steps": 20,
+  "check_every": 100,
+  "gate_examples": 256,
+  "final_examples": 256,
+  "eval_contexts": [
+    16,
+    32,
+    64,
+    128
+  ],
+  "eval_hops": [
+    1,
+    2,
+    4
+  ],
+  "eval_passes": [
+    3,
+    6
+  ],
+  "experiments": [
+    {
+      "name": "branch_float_projected",
+      "kind": "branch",
+      "precision": "float",
+      "lr": 0.003,
+      "stages": [
+        {
+          "name": "memorize",
+          "context": 32,
+          "hops": 1,
+          "fixed_pool": 64,
+          "threshold": 0.98,
+          "min_steps": 100,
+          "max_steps": 600
+        },
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "threshold": 0.9,
+          "max_steps": 1800
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "threshold": 0.9,
+          "max_steps": 1800
+        }
+      ]
+    },
+    {
+      "name": "branch_ternary_projected",
+      "kind": "branch",
+      "precision": "ternary",
+      "lr": 0.003,
+      "stages": [
+        {
+          "name": "memorize",
+          "context": 32,
+          "hops": 1,
+          "fixed_pool": 64,
+          "threshold": 0.98,
+          "min_steps": 100,
+          "max_steps": 600
+        },
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "threshold": 0.9,
+          "max_steps": 1800
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "threshold": 0.9,
+          "max_steps": 1800
+        }
+      ]
+    }
+  ]
+}
