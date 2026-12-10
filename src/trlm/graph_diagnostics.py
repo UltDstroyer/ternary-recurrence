@@ -60,6 +60,27 @@ def take(batch: tuple, indices: Tensor) -> tuple:
     )
 
 
+def graph_examples(data, split, context, hops, count, seed, *, exclude=()) -> tuple:
+    """Unique held-out cases; the small one-fact universe needs explicit exclusion."""
+    seen = set(exclude)
+    rows, labels, masks, hashes = [], [], [], []
+    for attempt in range(1000):
+        x, y, mask, candidates = data.graph_batch(
+            split, context, hops, max(count, 16), seed + attempt
+        )
+        for index, key in enumerate(candidates):
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(x[index : index + 1])
+            labels.append(y[index : index + 1])
+            masks.append(mask[index : index + 1])
+            hashes.append(key)
+            if len(hashes) == count:
+                return torch.cat(rows), torch.cat(labels), torch.cat(masks), hashes
+    raise ValueError("not enough unique graph cases for the requested held-out sets")
+
+
 def forward_logits(model, x, mask, passes: int | None = None, *, diagnostics=False):
     kwargs = {"diagnostics": diagnostics}
     if isinstance(model, CausalBranchLM) and passes is not None:
@@ -116,6 +137,7 @@ def checkpoint(
     stage_results,
     counters,
     strength,
+    selection=None,
 ):
     temporary = path.with_suffix(".tmp")
     torch.save(
@@ -131,10 +153,18 @@ def checkpoint(
             "stage_results": stage_results,
             "counters": counters,
             "quantization_strength": strength,
+            "selection": selection,
         },
         temporary,
     )
     temporary.replace(path)
+
+
+def resume_identity(metadata: dict) -> dict:
+    identity = copy.deepcopy(metadata)
+    # Identical source bytes remain resumable after a commit or branch move.
+    identity.get("source", {}).pop("base_commit", None)
+    return identity
 
 
 def run_one(
@@ -154,6 +184,13 @@ def run_one(
     seed = spec["seed"]
     torch.manual_seed(seed)
     model = build_model(experiment["kind"], config).to(device)
+    parent_path = None
+    if experiment.get("init_from"):
+        parent_path = output / experiment["init_from"] / "last.pt"
+        parent = torch.load(parent_path, map_location=device, weights_only=False)
+        if parent["metadata"]["model_config"] != model.config.to_dict():
+            raise ValueError("warm start shape/config mismatch")
+        model.load_state_dict(parent["model"])
     initial_hash = hashlib.sha256(
         b"".join(p.detach().cpu().numpy().tobytes() for p in model.parameters())
     ).hexdigest()
@@ -171,9 +208,7 @@ def run_one(
         "torch": str(torch.__version__),
         "device": str(device),
     }
-    parent_path = None
-    if experiment.get("init_from"):
-        parent_path = output / experiment["init_from"] / "last.pt"
+    if parent_path is not None:
         metadata["warm_start"] = {
             "parent": experiment["init_from"],
             "checkpoint_sha256": hashlib.sha256(parent_path.read_bytes()).hexdigest(),
@@ -181,7 +216,7 @@ def run_one(
     state_path, result_path = directory / "last.pt", directory / "result.json"
     if result_path.exists():
         previous = json.loads(result_path.read_text())
-        if not resume or previous["metadata"] != metadata:
+        if not resume or resume_identity(previous["metadata"]) != resume_identity(metadata):
             raise ValueError(f"completed run mismatch or missing --resume: {name}")
         return previous
     history, stage_results = [], []
@@ -192,7 +227,7 @@ def run_one(
         if not resume:
             raise FileExistsError(f"existing checkpoint {state_path}; use --resume")
         saved = torch.load(state_path, map_location=device, weights_only=False)
-        if saved["metadata"] != metadata:
+        if resume_identity(saved["metadata"]) != resume_identity(metadata):
             raise ValueError(f"resume metadata mismatch: {name}")
         model.load_state_dict(saved["model"])
         optimizer.load_state_dict(saved["optimizer"])
@@ -202,23 +237,39 @@ def run_one(
         counters = saved["counters"]
         final_strength = saved["quantization_strength"]
         set_strength(model, final_strength)
-    elif parent_path is not None:
-        parent = torch.load(parent_path, map_location=device, weights_only=False)
-        if parent["metadata"]["model_config"] != model.config.to_dict():
-            raise ValueError("warm start shape/config mismatch")
-        model.load_state_dict(parent["model"])
     atomic_json(directory / "metadata.json", metadata)
     started, status = time.monotonic(), "completed"
     batch_size = spec["batch_size"]
+    used_validation = {
+        key
+        for previous in stage_results
+        for field in ("gate_case_hashes", "fresh_case_hashes")
+        for key in previous.get(field, [])
+    }
+    terminal_failure = None
+    if stage_results:
+        last = stage_results[-1]
+        previous_stage = experiment["stages"][len(stage_results) - 1]
+        if not last["passed"] and previous_stage.get("require_mastery", True):
+            terminal_failure = last["name"]
+            status = f"stopped_at_{terminal_failure}"
     for stage_index, stage in enumerate(experiment["stages"]):
+        if terminal_failure:
+            break
         if stage_index < start_stage:
             continue
         context, hops = stage["context"], stage["hops"]
         seed_base = seed * 1_000_000 + stage.get("data_id", stage_index) * 10_000_000
         pool_size = stage.get("fixed_pool", 0)
         pool = data.graph_batch("train", context, hops, pool_size, seed_base) if pool_size else None
-        validation = data.graph_batch(
-            "valid", context, hops, spec["gate_examples"], seed_base + 800_000
+        validation = graph_examples(
+            data,
+            "valid",
+            context,
+            hops,
+            spec["gate_examples"],
+            seed_base + 800_000,
+            exclude=used_validation,
         )
         gate = MasteryGate(
             stage.get("threshold", 0.9),
@@ -226,8 +277,21 @@ def run_one(
             start_streak if stage_index == start_stage else 0,
         )
         first = start_step if stage_index == start_stage else 0
-        passed, step, observed = False, first, {}
-        for step in range(first, stage["max_steps"]):
+        passed, completed, observed = gate.streak >= gate.consecutive, first, {}
+        if first and history:
+            observed = {
+                k: history[-1][k] for k in ("training_pool", "gate_validation") if k in history[-1]
+            }
+        best_path = directory / f"best_{stage['name']}.pt"
+        best_score, best_nll = -1.0, float("inf")
+        if best_path.exists():
+            saved_best = torch.load(best_path, map_location=device, weights_only=False)
+            if resume_identity(saved_best["metadata"]) != resume_identity(metadata):
+                raise ValueError("best checkpoint metadata mismatch")
+            best_score = saved_best["selection"]["accuracy"]
+            best_nll = saved_best["selection"]["nll"]
+        for step in range(first, first if passed else stage["max_steps"]):
+            completed = step + 1
             final_strength = strength_for(experiment, stage, step)
             set_strength(model, final_strength)
             model.train()
@@ -304,6 +368,27 @@ def run_one(
                     eligible = eligible and final_strength >= 1.0
                 passed = gate.observe(checked["accuracy"], eligible=eligible)
                 elapsed = elapsed_before + time.monotonic() - started
+                precision_ready = mode == "float" or final_strength >= 1.0
+                better = checked["accuracy"] > best_score or (
+                    checked["accuracy"] == best_score and checked["nll"] < best_nll
+                )
+                if precision_ready and better:
+                    best_score, best_nll = checked["accuracy"], checked["nll"]
+                    checkpoint(
+                        best_path,
+                        model,
+                        optimizer,
+                        metadata,
+                        history,
+                        stage_index,
+                        step + 1,
+                        gate.streak,
+                        elapsed,
+                        stage_results,
+                        counters,
+                        final_strength,
+                        selection={"accuracy": best_score, "nll": best_nll, "step": step + 1},
+                    )
                 print(
                     json.dumps(
                         {
@@ -332,12 +417,29 @@ def run_one(
                 atomic_json(directory / "history.json", history)
                 if passed:
                     break
-        outcome = {"name": stage["name"], "steps": step + 1, "passed": passed, **observed}
+        outcome = {"name": stage["name"], "steps": completed, "passed": passed, **observed}
+        outcome["gate_case_hashes"] = validation[3]
+        if best_path.exists():
+            selected = torch.load(best_path, map_location=device, weights_only=False)
+            model.load_state_dict(selected["model"])
+            optimizer.load_state_dict(selected["optimizer"])
+            final_strength = selected["quantization_strength"]
+            set_strength(model, final_strength)
+            outcome["selection"] = selected["selection"]
         stage_results.append(outcome)
         # A final validation set is independent of the set used for advancement.
-        fresh = data.graph_batch(
-            "valid", context, hops, spec["final_examples"], seed_base + 900_000
+        used_validation.update(validation[3])
+        fresh = graph_examples(
+            data,
+            "valid",
+            context,
+            hops,
+            spec["final_examples"],
+            seed_base + 900_000,
+            exclude=used_validation,
         )
+        outcome["fresh_case_hashes"] = fresh[3]
+        used_validation.update(fresh[3])
         outcome["fresh_validation"] = evaluate(
             model, fresh, batch_size, device, passes=config.passes, nodes=data.nodes
         )
@@ -364,12 +466,14 @@ def run_one(
         for hops in spec["eval_hops"]:
             if min(len(data.nodes), (context - 5) // 4) < hops:
                 continue
-            batch = data.graph_batch(
+            batch = graph_examples(
+                data,
                 "valid",
                 context,
                 hops,
                 spec["final_examples"],
                 seed * 1_000_000 + 99_000_000 + context * 100 + hops,
+                exclude=used_validation,
             )
             for passes in spec["eval_passes"] if isinstance(model, CausalBranchLM) else [None]:
                 key = f"context{context}_hops{hops}_passes{passes or 2}"
@@ -408,6 +512,8 @@ def main():
     if device.type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError("GPU unavailable")
     args.output.mkdir(parents=True, exist_ok=True)
+    suffix = f"_{args.only}" if args.only else ""
+    summary_path = args.output / f"results_{args.config.stem}{suffix}.json"
     results = []
     for experiment in spec["experiments"]:
         if args.only and experiment["name"] != args.only:
@@ -423,10 +529,8 @@ def main():
                 resume=args.resume,
             )
         )
-        atomic_json(args.output / "results.json", results)
-    print(
-        json.dumps({"completed_runs": len(results), "results": str(args.output / "results.json")})
-    )
+        atomic_json(summary_path, results)
+    print(json.dumps({"completed_runs": len(results), "results": str(summary_path)}))
 
 
 if __name__ == "__main__":

@@ -79,3 +79,36 @@ After one-hop learning is established, the follow-up comparisons should vary
 context, hop count, quantization, and trained recurrent depth independently.
 Warm-started ternary training must finish its ramp and pass a fully ternary gate;
 an intermediate floating-point score cannot count as a ternary success.
+
+## Copy-first follow-up
+
+`configs/graph_copy_curriculum.json` tests a different preparation strategy:
+learn to copy the value in a single fact, then answer one-hop queries with two,
+six, and fourteen facts. Copying one fact is a prerequisite exercise and admits
+a perfect query-ignoring answer; it is not evidence of retrieval or reasoning.
+The two-fact and larger gates require query-sensitive performance above those
+copying baselines. There is no fixed-pool memorization warm-up in this recipe.
+
+The bounded floating and ternary branches both project master and effective
+weights into [-0.125, 0.125]. A separate floating branch control trains with
+random depths from 2, 3, 4, and 6, while the fixed-depth model trains at 3 passes.
+The standard dense control has the same parameter count. All use learning rate
+0.001 and otherwise share the copy-first curriculum and case seeds.
+
+These follow-ups retain each stage's best eligible checkpoint according to its
+development accuracy, breaking ties by loss. A ternary/ramp checkpoint is eligible
+only after reaching full quantization. A separate validation set is used for the
+reported stage score. Gate, stage-score, and final-grid cases are explicitly
+disjoint and unique, which matters for the finite single-fact question universe.
+Updates spent after the selected checkpoint still count toward training cost.
+
+```bash
+python -m trlm.graph_diagnostics --config configs/graph_copy_curriculum.json \
+  --data data/external/branch-bpe-2048 --output runs/graph-diagnostics --resume
+```
+
+`--only NAME` can run controls independently. Summary filenames include the
+configuration and optional experiment name, preventing concurrent writers from
+overwriting one another. Intermediate-step and failed-gate interruptions are
+covered by exact resume tests. Source file hashes, rather than the branch's
+current commit pointer, determine code identity for resuming.

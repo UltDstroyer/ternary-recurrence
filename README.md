@@ -7,6 +7,9 @@ For the causal branching text-training experiment with an FFN, bounded ternary
 weights, longer contexts, and multi-hop questions, see
 [`docs/branch_text_training.md`](docs/branch_text_training.md).
 
+Training diagnostics that separate precision, optimizer bounds, and retrieval
+curricula are in [`docs/graph_training_diagnostics.md`](docs/graph_training_diagnostics.md).
+
 The current experiment independently tests loop conditioning, low-rank per-loop adapters,
 chunk-level memory, progressive supervision, staged memory, gradual ternarization, teacher
 distillation, and prediction-stability halting. It also tests a combination of the mechanisms

@@ -108,7 +108,7 @@ class TextData:
             raise ValueError("invalid split or hops")
         rng = random.Random(seed)
         count = min(len(self.nodes), (length - 5) // 4)
-        if count < hops or count < 2:
+        if count < hops or count < 1:
             raise ValueError("context too short for graph task")
         examples, labels, hashes = [], [], []
         while len(examples) < batch:
