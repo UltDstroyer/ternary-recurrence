@@ -167,3 +167,25 @@ All completed and unsuccessful runs can be exported with:
 python scripts/report_graph_diagnostics.py --runs runs/graph-diagnostics \
   --output graph-diagnostics-report
 ```
+
+## Completed one-seed diagnostic result
+
+The 23 completed runs were followed by a shared audit of 512 fresh two-fact
+questions, excluded from earlier gating and scoring sets. The longer always-ternary
+run scored 48.83%, while the selected gradual-ternary precision-transition
+checkpoint scored 95.31%. Its paired floating control scored 94.73%. The tested
+two-layer dense control scored 77.93% and the three-layer control scored 54.10%.
+All have 525,056 learned parameters. The successful lineage used answer loss only.
+
+The result is limited to two-fact lookup. Subsequent six-fact training failed its
+learning gate: floating and ternary fresh validation accuracies were 17.97% and
+15.62%, near the 16.7% random fact-value baseline. The later checkpoints also lost
+most of their two-fact skill. Preserve `best_precision_transition.pt` for the
+successful milestone rather than using the later failed-stage `last.pt`.
+
+These diagnostics show that learning before ternarization can preserve a small
+retrieval behavior. They do not establish broad language-model gains or a scaling
+advantage. Only seed 19 was trained, and the dense controls do not use the branch
+model's hard weight clipping. `scripts/audit_graph_diagnostics.py` reproduces the
+shared fresh-case audit and verifies source, parameter counts, bounds, checkpoint
+histories, and the common initialization of the two precision-transition forks.

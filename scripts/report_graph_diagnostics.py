@@ -53,6 +53,10 @@ def main():
                     "run": meta["name"],
                     "stage": stage["name"],
                     "passed": stage["passed"],
+                    "gate_accuracy": stage.get("training_pool", stage["gate_validation"])[
+                        "accuracy"
+                    ],
+                    "gate_metric": "training_pool" if "training_pool" in stage else "validation",
                     "updates_in_stage": stage["steps"],
                     "selected_update": stage.get("selection", {}).get("step", stage["steps"]),
                     "accuracy": score["accuracy"],
@@ -130,20 +134,91 @@ def main():
         "a broad architecture comparison.",
         "",
     ]
+    audit_path = args.output / "independent_model_audit.json"
+    if audit_path.exists():
+        audit = json.loads(audit_path.read_text())
+        a = audit["scores"]
+        summary = [
+            "## Main finding",
+            "",
+            "Training changed the result on **basic two-fact lookup**. On the same fresh "
+            f"{audit['examples']}-question audit, the original mixed-task ternary pilot scored "
+            f"{100 * a['original_mixed_pilot_ternary']['accuracy']:.2f}%, the longer ternary-from-scratch "
+            f"run scored {100 * a['ternary_from_scratch_long']['accuracy']:.2f}%, and gradual ternarization "
+            f"from a learned floating checkpoint scored {100 * a['gradual_ternary_precision_endpoint']['accuracy']:.2f}%.",
+            "",
+            "The precision-transition pair started with identical learned weights and received "
+            "the same additional examples. Their audit models are the selected checkpoints at the "
+            "end of the fixed two-fact transition, before training on additional distractors. "
+            "The floating and ternary endpoint scores are comparable within this small audit.",
+            "",
+            "| Checkpoint | Audit accuracy | Correct / questions | Quantization strength |",
+            "|---|---:|---:|---:|",
+        ]
+        for label in (
+            "original_mixed_pilot_ternary",
+            "ternary_from_scratch_long",
+            "floating_before_ternarization",
+            "floating_precision_control",
+            "gradual_ternary_precision_endpoint",
+            "dense_two_layer_long",
+            "dense_three_layer_long",
+        ):
+            s = a[label]
+            summary.append(
+                f"| {label} | {100 * s['accuracy']:.2f}% | {s['correct']} / {s['examples']} | "
+                f"{s['quantization_strength']:.1f} |"
+            )
+        summary += [
+            "",
+            "This demonstrates that the scaled-ternary parameterization can retain the learned "
+            "two-fact behavior under this recipe. It does not demonstrate broad language-model "
+            "quality, a scalable retrieval algorithm, or architectural superiority over fully "
+            "tuned Transformer baselines. Supporting this narrow behavior is a smaller claim "
+            "than solving the original larger-task goal.",
+            "",
+        ]
+        for label in ("branch_qat_float_control", "branch_qat_gradual"):
+            run = next(r for r in results if r["metadata"]["name"] == label)
+            last = run["stages"][-1]
+            final_score = a[
+                "floating_after_curriculum"
+                if label.endswith("control")
+                else "ternary_after_curriculum"
+            ]
+            summary.append(
+                f"After the six-fact stage, **{label}** scored "
+                f"{100 * last['fresh_validation']['accuracy']:.2f}% on fresh six-fact questions "
+                f"and {100 * final_score['accuracy']:.2f}% on the original two-fact audit. "
+                "It failed the six-fact advancement gate."
+            )
+            summary += [""]
+        summary += [
+            "The successful small-task milestone is `branch_qat_gradual/best_precision_transition.pt`. "
+            "The later `last.pt` checkpoint follows the unsuccessful six-fact stage and has lost "
+            "much of that earlier skill. Continuing with more distractors did not produce the desired "
+            "larger-task capability. Six facts fit inside the model's 32-token local attention window, "
+            "so the remote-context lane mask alone cannot explain this failure.",
+            "",
+            "The successful lineage used answer loss only. Extra supporting-attention supervision "
+            "was tested separately and did not produce the reported precision-retention result.",
+            "",
+        ]
+        lines[2:2] = summary
     for label in sorted({phase(r["metadata"]["name"]) for r in results}):
         lines += [
             "## " + label,
             "",
             "Stage scores below are from the validation cases reserved for scoring after that stage.",
             "",
-            "| Run | Stage | Updates | Validation accuracy | Examples | Passed gate |",
-            "|---|---|---:|---:|---:|---|",
+            "| Run | Stage | Updates | Gate score | Independent validation | Examples | Passed gate |",
+            "|---|---|---:|---:|---:|---:|---|",
         ]
         for row in stages:
             if row["phase"] == label:
                 lines.append(
                     f"| {row['run']} | {row['stage']} | {row['updates_in_stage']:,} | "
-                    f"{row['accuracy'] * 100:.2f}% | {row['examples']} | {row['passed']} |"
+                    f"{row['gate_accuracy'] * 100:.2f}% | {row['accuracy'] * 100:.2f}% | {row['examples']} | {row['passed']} |"
                 )
         lines += [""]
     lines += [
@@ -211,6 +286,7 @@ def main():
         "branch_float_long": "#2563eb",
         "branch_ternary_long": "#9333ea",
         "dense_float_long": "#15803d",
+        "dense_three_layer_long": "#b45309",
     }
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6), layout="constrained")
     for r in selected:
@@ -278,6 +354,65 @@ def main():
     )
     fig.savefig(args.output / "graph_training_diagnostics.png", dpi=180)
     plt.close(fig)
+    precision_runs = [
+        r
+        for r in results
+        if r["metadata"]["name"] in ("branch_qat_float_control", "branch_qat_gradual")
+    ]
+    if len(precision_runs) == 2:
+        fig, axes = plt.subplots(1, 2, figsize=(11, 4), layout="constrained")
+        for r in precision_runs:
+            name = r["metadata"]["name"]
+            history = json.loads((args.runs / name / "history.json").read_text())
+            checked = [
+                row
+                for row in history
+                if row["stage"] == "precision_transition" and "gate_validation" in row
+            ]
+            label = "Gradual ternary" if name.endswith("gradual") else "Floating control"
+            color = "#9333ea" if name.endswith("gradual") else "#2563eb"
+            axes[0].plot(
+                [row["step"] for row in checked],
+                [100 * row["gate_validation"]["accuracy"] for row in checked],
+                marker="o",
+                label=label,
+                color=color,
+            )
+            all_stages = r["stages"]
+            x = list(range(len(all_stages)))
+            axes[1].plot(
+                x,
+                [100 * s["fresh_validation"]["accuracy"] for s in all_stages],
+                marker="o",
+                label=label,
+                color=color,
+            )
+        axes[0].axvline(1200, color="gray", ls=":", label="Fully ternary from here")
+        axes[0].set(
+            title="Two-fact precision transition",
+            xlabel="Additional updates",
+            ylabel="Development accuracy (%)",
+        )
+        axes[0].legend(fontsize=8)
+        axes[1].set(
+            title="Independent stage validation",
+            xlabel="Curriculum stage",
+            ylabel="Accuracy (%)",
+            xticks=[0, 1],
+            xticklabels=["Two facts", "Six facts"],
+        )
+        axes[1].axhline(90, color="gray", ls=":", label="Advancement threshold")
+        axes[1].legend(fontsize=8)
+        for ax in axes:
+            ax.set_ylim(0, 102)
+            ax.spines[["top", "right"]].set_visible(False)
+            ax.grid(alpha=0.15)
+        fig.suptitle(
+            "Learning before ternarization preserved the small task; distractor generalization remains weak",
+            fontsize=11,
+        )
+        fig.savefig(args.output / "graph_precision_transition.png", dpi=180)
+        plt.close(fig)
     print(json.dumps({"runs": len(results), "output": str(args.output)}))
 
 
