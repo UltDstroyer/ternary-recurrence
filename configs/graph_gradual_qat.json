@@ -1,0 +1,129 @@
+{
+  "seed": 19,
+  "model": {
+    "width": 128,
+    "heads": 4,
+    "ffn_width": 384,
+    "branches": 4,
+    "passes": 3,
+    "master_cap": 0.125,
+    "effective_cap": 0.125
+  },
+  "batch_size": 32,
+  "warmup_steps": 20,
+  "check_every": 200,
+  "gate_examples": 256,
+  "final_examples": 128,
+  "eval_contexts": [
+    16,
+    32,
+    64,
+    128,
+    256,
+    512
+  ],
+  "eval_hops": [
+    1,
+    2,
+    4
+  ],
+  "eval_passes": [
+    3,
+    6
+  ],
+  "experiments": [
+    {
+      "name": "branch_qat_float_control",
+      "kind": "branch",
+      "precision": "float",
+      "lr": 0.0005,
+      "init_from": "branch_float_long",
+      "init_stage": "learned_float_snapshot",
+      "stages": [
+        {
+          "name": "precision_transition",
+          "context": 16,
+          "hops": 1,
+          "data_id": 40,
+          "threshold": 0.9,
+          "min_steps": 1800,
+          "max_steps": 2000
+        },
+        {
+          "name": "post_precision_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 41,
+          "threshold": 0.9,
+          "max_steps": 2000,
+          "precision": "float"
+        },
+        {
+          "name": "post_precision_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 42,
+          "threshold": 0.9,
+          "max_steps": 1500,
+          "precision": "float"
+        },
+        {
+          "name": "post_precision_twohop",
+          "context": 64,
+          "hops": 2,
+          "data_id": 43,
+          "threshold": 0.85,
+          "max_steps": 2000,
+          "precision": "float"
+        }
+      ]
+    },
+    {
+      "name": "branch_qat_gradual",
+      "kind": "branch",
+      "precision": "ramp",
+      "lr": 0.0005,
+      "init_from": "branch_float_long",
+      "init_stage": "learned_float_snapshot",
+      "stages": [
+        {
+          "name": "precision_transition",
+          "context": 16,
+          "hops": 1,
+          "data_id": 40,
+          "threshold": 0.9,
+          "min_steps": 1800,
+          "max_steps": 2000,
+          "ramp_steps": 1200
+        },
+        {
+          "name": "post_precision_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 41,
+          "threshold": 0.9,
+          "max_steps": 2000,
+          "precision": "ternary"
+        },
+        {
+          "name": "post_precision_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 42,
+          "threshold": 0.9,
+          "max_steps": 1500,
+          "precision": "ternary"
+        },
+        {
+          "name": "post_precision_twohop",
+          "context": 64,
+          "hops": 2,
+          "data_id": 43,
+          "threshold": 0.85,
+          "max_steps": 2000,
+          "precision": "ternary"
+        }
+      ]
+    }
+  ]
+}

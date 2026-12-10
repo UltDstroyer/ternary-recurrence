@@ -278,22 +278,23 @@ class DenseBlock(nn.Module):
 
 
 class MatchedDenseLM(nn.Module):
-    """Two independent full precision Transformer blocks, exactly count matched.
+    """Independent full precision Transformer blocks, exactly count matched.
 
     All parameters take part in the forward pass; no padding parameters are used.
     This matches learned parameter count, not training FLOPs or deployment bits.
     """
 
-    def __init__(self, config: BranchTextConfig):
+    def __init__(self, config: BranchTextConfig, *, layers: int = 2):
         super().__init__()
         self.config = config
-        numerator = 3 * config.ffn_width - config.width + config.branches + 2
-        if numerator % 2:
-            raise ValueError("choose widths/branch count permitting an exact two-block match")
+        numerator = 3 * config.ffn_width + (7 - 4 * layers) * config.width + config.branches + 2
+        if numerator % 2 or layers < 1:
+            raise ValueError("choose dimensions permitting an exact dense parameter match")
         total_ffn = numerator // 2
-        if total_ffn < 2:
-            raise ValueError("parameter budget too small for two dense blocks")
-        self.ffn_widths = (total_ffn // 2, total_ffn - total_ffn // 2)
+        if total_ffn < layers:
+            raise ValueError("parameter budget too small for requested dense depth")
+        base, remainder = divmod(total_ffn, layers)
+        self.ffn_widths = tuple(base + int(i >= layers - remainder) for i in range(layers))
         self.embedding = nn.Embedding(config.vocab_size, config.width)
         nn.init.normal_(self.embedding.weight, std=0.03)
         self.blocks = nn.ModuleList(DenseBlock(config, f) for f in self.ffn_widths)
@@ -310,7 +311,7 @@ class MatchedDenseLM(nn.Module):
         for block in self.blocks:
             hidden = block(hidden, mask)
         logits = F.linear(rms_norm(hidden[:, 0]), self.embedding.weight)
-        return TextOutput(logits, {"layers": 2} if diagnostics else {})
+        return TextOutput(logits, {"layers": len(self.blocks)} if diagnostics else {})
 
 
 def parameter_count(model: nn.Module) -> int:

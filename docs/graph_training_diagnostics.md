@@ -133,3 +133,37 @@ the supervised recipe rather than to architecture alone. These labels are readil
 available for synthetic graphs; comparable labels are not generally available for
 arbitrary natural-language reasoning. Answer-only and supervised results are
 reported separately. Recurrent-depth variation remains a separate branch control.
+
+## Longer budgets, dense depth, and gradual ternarization
+
+`configs/graph_long_onehop.json` holds two-fact retrieval fixed for up to 6,000
+additional updates with batch size 32. It starts from the selected earlier
+checkpoints, uses answer loss alone, and requires two checks at 95% to stop early.
+It compares floating branches, ternary branches, and the two-layer dense control.
+
+`configs/graph_three_layer_control.json` adds a three-layer dense baseline at the
+same 525,056-parameter budget. Its GELU FFN widths are 86, 86, and 87. The original
+two-layer baseline remains unchanged at 257 and 258; its initial parameter hash
+is checked against the earlier implementation. Extra depth reallocates capacity
+from the dense FFNs to attention, rather than adding unused parameters.
+
+`configs/graph_gradual_qat.json` forks an immutable learned floating checkpoint
+into a floating continuation and a gradual-ternary continuation. Both use the same
+starting weights, new case seeds, batch size 32, learning rate 0.0005, and 2,000
+updates before any increase in difficulty. The ternary fork ramps over 1,200
+updates and then trains fully projected. Additional distractors and hops are
+introduced only after the full-precision or fully ternary validation gate passes.
+
+The saved experiment uses `branch_float_long/best_learned_float_snapshot.pt`, an
+immutable copy of the selected checkpoint at update 3,200. The archive retains
+the snapshot, its exact parent provenance, and an independent validation probe.
+To repeat the recipe after completing a new long run, copy its selected
+`best_onehop_2facts_long.pt` to that snapshot filename before launching the QAT
+configuration. A new run may select a different checkpoint; record its hash.
+
+All completed and unsuccessful runs can be exported with:
+
+```bash
+python scripts/report_graph_diagnostics.py --runs runs/graph-diagnostics \
+  --output graph-diagnostics-report
+```

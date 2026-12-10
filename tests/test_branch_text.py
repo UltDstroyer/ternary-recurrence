@@ -66,6 +66,19 @@ def test_shared_core_and_exact_dense_parameter_match(config):
     assert parameter_count(more_passes) == parameter_count(model)
 
 
+def test_three_layer_dense_control_preserves_parameter_budget_and_causality(config):
+    model = MatchedDenseLM(config, layers=3).eval()
+    assert parameter_count(model) == parameter_count(CausalBranchLM(config))
+    assert len(model.blocks) == 3
+    x = torch.randint(config.vocab_size, (2, 14))
+    changed = x.clone()
+    changed[:, 7:] = torch.randint(config.vocab_size, changed[:, 7:].shape)
+    torch.testing.assert_close(
+        model(x).logits[:, :7], model(changed).logits[:, :7], rtol=0, atol=1e-6
+    )
+    assert model(x, diagnostics=True).diagnostics["layers"] == 3
+
+
 def test_all_branch_and_memory_paths_get_gradients(config):
     model = CausalBranchLM(config)
     x = torch.randint(0, config.vocab_size, (2, 12))

@@ -22,7 +22,7 @@ from torch import Tensor, nn
 from torch.nn import functional as F
 
 from trlm.attention_teacher import AttentionTeacher
-from trlm.branch_text import BranchTextConfig, CausalBranchLM, parameter_count
+from trlm.branch_text import BranchTextConfig, CausalBranchLM, MatchedDenseLM, parameter_count
 from trlm.branch_train import atomic_json, build_model, source_manifest
 from trlm.text_data import TextData
 
@@ -184,7 +184,11 @@ def run_one(
     config = BranchTextConfig(vocab_size=data.manifest["vocab_size"], **spec["model"])
     seed = spec["seed"]
     torch.manual_seed(seed)
-    model = build_model(experiment["kind"], config).to(device)
+    model = (
+        MatchedDenseLM(config, layers=experiment.get("dense_layers", 2))
+        if experiment["kind"] == "dense"
+        else build_model(experiment["kind"], config)
+    ).to(device)
     parent_path = None
     if experiment.get("init_from"):
         parent_file = (
@@ -489,7 +493,8 @@ def run_one(
                 exclude=used_validation,
             )
             for passes in spec["eval_passes"] if isinstance(model, CausalBranchLM) else [None]:
-                key = f"context{context}_hops{hops}_passes{passes or 2}"
+                depth = passes if passes is not None else len(model.blocks)
+                key = f"context{context}_hops{hops}_passes{depth}"
                 final[key] = evaluate(
                     model, batch, batch_size, device, passes=passes, nodes=data.nodes
                 )
