@@ -21,6 +21,7 @@ import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 
+from trlm.attention_teacher import AttentionTeacher
 from trlm.branch_text import BranchTextConfig, CausalBranchLM, parameter_count
 from trlm.branch_train import atomic_json, build_model, source_manifest
 from trlm.text_data import TextData
@@ -186,7 +187,10 @@ def run_one(
     model = build_model(experiment["kind"], config).to(device)
     parent_path = None
     if experiment.get("init_from"):
-        parent_path = output / experiment["init_from"] / "last.pt"
+        parent_file = (
+            f"best_{experiment['init_stage']}.pt" if experiment.get("init_stage") else "last.pt"
+        )
+        parent_path = output / experiment["init_from"] / parent_file
         parent = torch.load(parent_path, map_location=device, weights_only=False)
         if parent["metadata"]["model_config"] != model.config.to_dict():
             raise ValueError("warm start shape/config mismatch")
@@ -211,6 +215,7 @@ def run_one(
     if parent_path is not None:
         metadata["warm_start"] = {
             "parent": experiment["init_from"],
+            "stage": experiment.get("init_stage"),
             "checkpoint_sha256": hashlib.sha256(parent_path.read_bytes()).hexdigest(),
         }
     state_path, result_path = directory / "last.pt", directory / "result.json"
@@ -240,6 +245,8 @@ def run_one(
     atomic_json(directory / "metadata.json", metadata)
     started, status = time.monotonic(), "completed"
     batch_size = spec["batch_size"]
+    teacher_weight = experiment.get("attention_supervision", 0.0)
+    teacher = AttentionTeacher(model) if teacher_weight else None
     used_validation = {
         key
         for previous in stage_results
@@ -308,8 +315,12 @@ def run_one(
             for group in optimizer.param_groups:
                 group["lr"] = lr
             optimizer.zero_grad(set_to_none=True)
+            if teacher:
+                teacher.clear()
             logits, _ = forward_logits(model, x, mask, passes)
-            loss = F.cross_entropy(logits, y)
+            answer_loss = F.cross_entropy(logits, y)
+            attention_loss = teacher.loss(x, mask, hops) if teacher else answer_loss.new_zeros(())
+            loss = answer_loss + teacher_weight * attention_loss
             if not bool(torch.isfinite(loss)):
                 raise FloatingPointError(f"nonfinite loss: {name} {stage['name']} {step}")
             loss.backward()
@@ -330,6 +341,8 @@ def run_one(
                 "stage": stage["name"],
                 "step": step + 1,
                 "loss": float(loss.detach()),
+                "answer_loss": float(answer_loss.detach()),
+                "attention_loss": float(attention_loss.detach()),
                 "context": context,
                 "hops": hops,
                 "passes": passes,
@@ -492,6 +505,8 @@ def run_one(
         "weights": model.weight_stats() if isinstance(model, CausalBranchLM) else None,
     }
     atomic_json(result_path, result)
+    if teacher:
+        teacher.close()
     return result
 
 

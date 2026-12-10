@@ -1,0 +1,321 @@
+{
+  "seed": 19,
+  "model": {
+    "width": 128,
+    "heads": 4,
+    "ffn_width": 384,
+    "branches": 4,
+    "passes": 3,
+    "master_cap": 0.125,
+    "effective_cap": 0.125
+  },
+  "batch_size": 16,
+  "warmup_steps": 20,
+  "check_every": 100,
+  "gate_examples": 256,
+  "final_examples": 128,
+  "eval_contexts": [
+    16,
+    32,
+    64,
+    128,
+    256,
+    512
+  ],
+  "eval_hops": [
+    1,
+    2,
+    4
+  ],
+  "eval_passes": [
+    3,
+    6
+  ],
+  "experiments": [
+    {
+      "name": "branch_answer_continue",
+      "kind": "branch",
+      "precision": "float",
+      "lr": 0.001,
+      "init_from": "branch_copy_curriculum",
+      "init_stage": "onehop_2facts",
+      "attention_supervision": 0,
+      "stages": [
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "data_id": 20,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 21,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 22,
+          "threshold": 0.9,
+          "max_steps": 1000
+        },
+        {
+          "name": "twohop_14facts",
+          "context": 64,
+          "hops": 2,
+          "data_id": 23,
+          "threshold": 0.85,
+          "max_steps": 1200
+        },
+        {
+          "name": "fourhop_14facts",
+          "context": 64,
+          "hops": 4,
+          "data_id": 24,
+          "threshold": 0.8,
+          "max_steps": 1200
+        }
+      ]
+    },
+    {
+      "name": "branch_attention_supervised",
+      "kind": "branch",
+      "precision": "float",
+      "lr": 0.001,
+      "init_from": "branch_copy_curriculum",
+      "init_stage": "onehop_2facts",
+      "attention_supervision": 1,
+      "stages": [
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "data_id": 20,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 21,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 22,
+          "threshold": 0.9,
+          "max_steps": 1000
+        },
+        {
+          "name": "twohop_14facts",
+          "context": 64,
+          "hops": 2,
+          "data_id": 23,
+          "threshold": 0.85,
+          "max_steps": 1200
+        },
+        {
+          "name": "fourhop_14facts",
+          "context": 64,
+          "hops": 4,
+          "data_id": 24,
+          "threshold": 0.8,
+          "max_steps": 1200
+        }
+      ]
+    },
+    {
+      "name": "branch_attention_varied",
+      "kind": "branch",
+      "precision": "float",
+      "lr": 0.001,
+      "init_from": "branch_copy_curriculum",
+      "init_stage": "onehop_2facts",
+      "attention_supervision": 1,
+      "stages": [
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "data_id": 20,
+          "threshold": 0.9,
+          "max_steps": 1200,
+          "passes": [
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 21,
+          "threshold": 0.9,
+          "max_steps": 1200,
+          "passes": [
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "onehop_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 22,
+          "threshold": 0.9,
+          "max_steps": 1000,
+          "passes": [
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "twohop_14facts",
+          "context": 64,
+          "hops": 2,
+          "data_id": 23,
+          "threshold": 0.85,
+          "max_steps": 1200,
+          "passes": [
+            2,
+            3,
+            4,
+            6
+          ]
+        },
+        {
+          "name": "fourhop_14facts",
+          "context": 64,
+          "hops": 4,
+          "data_id": 24,
+          "threshold": 0.8,
+          "max_steps": 1200,
+          "passes": [
+            2,
+            3,
+            4,
+            6
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ternary_attention_supervised",
+      "kind": "branch",
+      "precision": "ternary",
+      "lr": 0.001,
+      "init_from": "branch_ternary_curriculum",
+      "init_stage": "onehop_2facts",
+      "attention_supervision": 1,
+      "stages": [
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "data_id": 20,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 21,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 22,
+          "threshold": 0.9,
+          "max_steps": 1000
+        },
+        {
+          "name": "twohop_14facts",
+          "context": 64,
+          "hops": 2,
+          "data_id": 23,
+          "threshold": 0.85,
+          "max_steps": 1200
+        },
+        {
+          "name": "fourhop_14facts",
+          "context": 64,
+          "hops": 4,
+          "data_id": 24,
+          "threshold": 0.8,
+          "max_steps": 1200
+        }
+      ]
+    },
+    {
+      "name": "dense_attention_supervised",
+      "kind": "dense",
+      "precision": "float",
+      "lr": 0.001,
+      "init_from": "dense_copy_curriculum",
+      "init_stage": "onehop_2facts",
+      "attention_supervision": 1,
+      "stages": [
+        {
+          "name": "onehop_2facts",
+          "context": 16,
+          "hops": 1,
+          "data_id": 20,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_6facts",
+          "context": 32,
+          "hops": 1,
+          "data_id": 21,
+          "threshold": 0.9,
+          "max_steps": 1200
+        },
+        {
+          "name": "onehop_14facts",
+          "context": 64,
+          "hops": 1,
+          "data_id": 22,
+          "threshold": 0.9,
+          "max_steps": 1000
+        },
+        {
+          "name": "twohop_14facts",
+          "context": 64,
+          "hops": 2,
+          "data_id": 23,
+          "threshold": 0.85,
+          "max_steps": 1200
+        },
+        {
+          "name": "fourhop_14facts",
+          "context": 64,
+          "hops": 4,
+          "data_id": 24,
+          "threshold": 0.8,
+          "max_steps": 1200
+        }
+      ]
+    }
+  ]
+}

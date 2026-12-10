@@ -112,3 +112,24 @@ configuration and optional experiment name, preventing concurrent writers from
 overwriting one another. Intermediate-step and failed-gate interruptions are
 covered by exact resume tests. Source file hashes, rather than the branch's
 current commit pointer, determine code identity for resuming.
+
+## Attention-supervision follow-up
+
+`configs/graph_attention_supervision.json` forks the selected two-fact checkpoints
+and compares continued answer-only training with an auxiliary supporting-fact
+attention loss. The floating branch forks share the identical starting weights.
+The dense and ternary controls also receive the same additional type of label.
+
+The training-only observer in `src/trlm/attention_teacher.py` derives the final
+supporting edge from the known graph. It supervises the lowest position-bias head
+in each branch that can see the supporting value position. Other heads remain
+unconstrained by this auxiliary objective. No parameters, prediction inputs,
+attention masks, or inference-time operations are added. Behavioral tests check
+that attaching and removing the observer leaves predictions and parameter counts
+unchanged. Evaluation never calls the label-derivation or auxiliary-loss function.
+
+This supplies extra information during training, so gains must be attributed to
+the supervised recipe rather than to architecture alone. These labels are readily
+available for synthetic graphs; comparable labels are not generally available for
+arbitrary natural-language reasoning. Answer-only and supervised results are
+reported separately. Recurrent-depth variation remains a separate branch control.
